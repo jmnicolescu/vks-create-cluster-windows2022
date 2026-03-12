@@ -1,0 +1,64 @@
+# IIS web server running on Windows Server 2022 worker nodes, exposed via LoadBalancer.
+# Apply with: kubectl apply -f win-iis-lb.yaml
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: win-iis
+  labels:
+    # Allow privileged pods (required for Windows containers).
+    pod-security.kubernetes.io/enforce: privileged
+    # Audit but don't block restricted-policy violations.
+    pod-security.kubernetes.io/audit: restricted
+    # Surface warnings for privileged workloads in kubectl output.
+    pod-security.kubernetes.io/warn: privileged
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: win-iis
+  namespace: win-iis
+  labels:
+    app: win-iis
+spec:
+  replicas: 1
+  template:
+    metadata:
+      name: win-iis
+      labels:
+        app: win-iis
+    spec:
+      #  Run only on Windows nodes, even if those nodes are protected with a Windows-only taint.
+      #  Node-Selectors: kubernetes.io/os=windows - "Only run on Windows nodes"
+      nodeSelector:
+        kubernetes.io/os: windows
+      # Tolerations: os=windows:NoSchedule - "I'm allowed on tainted Windows nodes"
+      tolerations:
+      - key: "os"
+        operator: "Equal"
+        value: "windows"
+        effect: "NoSchedule"
+      containers:
+      - name: win-iis
+        # IIS on Windows Server Core LTSC 2022 — must match the OS version of the worker nodes.
+        image: mcr.microsoft.com/windows/servercore/iis:windowsservercore-ltsc2022
+        ports:
+        - containerPort: 80
+  selector:
+    matchLabels:
+      app: win-iis
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: win-iis
+  namespace: win-iis
+spec:
+  # Expose via a cloud/NSX load balancer; check EXTERNAL-IP with: kubectl get svc -n win-iis
+  type: LoadBalancer
+  ports:
+  - protocol: TCP
+    port: 80
+    targetPort: 80
+  selector:
+    app: win-iis

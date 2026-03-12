@@ -1,0 +1,95 @@
+# Cluster API v1beta1 manifest for a VKS (VMware Tanzu Kubernetes Service) cluster.
+# Apply with: kubectl apply -f create-dev-cluster-05.yaml
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: Cluster
+metadata:
+  name: dev-cluster-05
+  # Supervisor namespace where the cluster object lives (vSphere with Tanzu).
+  namespace: lab-namespace-01
+spec:
+  clusterNetwork:
+    pods:
+      # Non-overlapping /20 CIDR dedicated to pod IPs.
+      cidrBlocks:
+        - 192.168.156.0/20
+    services:
+      # Standard Kubernetes service CIDR (/12 gives ~1M ClusterIPs).
+      cidrBlocks:
+        - 10.96.0.0/12
+    serviceDomain: cluster.local
+  topology:
+    # Built-in VKS ClusterClass; pins the control-plane + node-pool configuration.
+    class: builtin-generic-v3.5.0
+    # Namespace where the ClusterClass is published by VMware.
+    classNamespace: vmware-system-vks-public
+    # Kubernetes version including VMware patch suffix.
+    version: v1.34.1---vmware.1-vkr.5
+    variables:
+      - name: vsphereOptions
+        value:
+          persistentVolumes:
+            # Default StorageClass used for PVCs unless overridden at the workload level.
+            defaultStorageClass: tanzu-storage-policy
+      - name: kubernetes
+        value:
+          certificateRotation:
+            # Automatically rotate control-plane certificates before they expire.
+            enabled: true
+            # Start renewal 90 days before the cert expiry date.
+            renewalDaysBeforeExpiry: 90
+          security:
+            podSecurityStandard:
+              # Audit restricted violations (logged but not blocked).
+              audit: restricted
+              auditVersion: latest
+              # Enforce privileged — allows Windows workloads that require host privileges.
+              enforce: privileged
+              enforceVersion: latest
+              # Surface warnings for privileged workloads in client output.
+              warn: privileged
+              warnVersion: latest
+      # Default VM class applied to all nodes unless overridden per pool.
+      - name: vmClass
+        value: best-effort-medium
+      # vSphere storage policy used to provision node OS disks and PVCs.
+      - name: storageClass
+        value: tanzu-storage-policy
+    controlPlane:
+      # Single control-plane node; increase to 3 for HA.
+      replicas: 1
+      metadata:
+        annotations:
+          # Tells VKS to resolve the OS image from the content library using Photon Linux.
+          run.tanzu.vmware.com/resolve-os-image: os-name=photon, content-library=vcf9-content-library
+      variables:
+        overrides:
+          - name: volumes
+            value:
+              # Dedicated containerd data volume to avoid filling the root disk.
+              - name: containerd
+                mountPath: /var/lib/containerd
+                storageClass: tanzu-storage-policy
+                capacity: 30Gi
+    workers:
+      machineDeployments:
+        # Windows Server 2022 worker pool.
+        - class: node-pool
+          name: win2022
+          # Single Windows worker node; scale up as workload demands grow.
+          replicas: 1
+          metadata:
+            annotations:
+              # Resolves the Windows Server 2022 OS image from the content library.
+              run.tanzu.vmware.com/resolve-os-image: os-type=windows, content-library=vcf9-content-library
+          variables:
+            overrides:
+              # Windows nodes need more resources than the default medium class.
+              - name: vmClass
+                value: best-effort-large
+              - name: volumes
+                value:
+                  # Windows containerd data directory; uses Windows path format.
+                  - name: containerd
+                    mountPath: C:\ProgramData\containerd
+                    storageClass: tanzu-storage-policy
+                    capacity: 30Gi
